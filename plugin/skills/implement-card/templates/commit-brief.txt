@@ -1,0 +1,22 @@
+feat(<area>): <summary in the imperative, under 72 characters>
+
+<One-paragraph goal: who can do what, and why.>
+
+Card: AB#1234
+Tier: M (<one-line reason>)
+
+ACs:
+- AB1234-01 Given <context>, when <action>, then <result>.
+- AB1234-02 Given ..., when ..., then ...
+- AB1234-03 (inferred) Given ..., when ..., then ...
+
+Assumptions:
+- <assumption>
+
+Answers:
+- Q1 <question> -> <answer> (<who>)
+
+Out of scope:
+- <item>
+
+Agreed-by: <name or handle>, <YYYY-MM-DD>

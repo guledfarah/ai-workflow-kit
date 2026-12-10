@@ -1,0 +1,25 @@
+{
+  "mcpServers": {
+    "azure-devops": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@azure-devops/mcp", "<org>", "--authentication", "azcli", "-d", "core", "work", "work-items", "repositories", "pipelines"]
+    },
+    "terraform": {
+      "type": "stdio",
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "hashicorp/terraform-mcp-server:<version>", "--toolsets=registry"]
+    },
+    "dynamodb": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["awslabs.dynamodb-mcp-server@<version>"],
+      "env": {
+        "AWS_PROFILE": "${AWS_PROFILE:-default}",
+        "AWS_REGION": "${AWS_REGION:-us-east-1}",
+        "FASTMCP_LOG_LEVEL": "ERROR",
+        "MCP_TELEMETRY_ENABLED": "false"
+      }
+    }
+  }
+}

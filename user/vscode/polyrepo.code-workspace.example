@@ -1,0 +1,12 @@
+{
+  "folders": [
+    { "name": "orders-api", "path": "orders-api" },
+    { "name": "orders-web", "path": "orders-web" },
+    { "name": "shared-dotnet", "path": "shared-dotnet" },
+    { "name": "shared-web", "path": "shared-web" },
+    { "name": "platform-infra", "path": "platform-infra" }
+  ],
+  "settings": {
+    "files.exclude": { "**/node_modules": true, "**/bin": true, "**/obj": true }
+  }
+}

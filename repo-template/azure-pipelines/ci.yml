@@ -1,0 +1,95 @@
+# CI: PR validation and main builds. Works for Azure Repos and GitHub repos.
+# Azure Repos: add this pipeline as a build validation branch policy on main, named "ci"
+# (the name guard_git checks; see .claude/ai-kit.json "checks").
+# GitHub: the `pr:` trigger below reports the check back to the PR; require it in the ruleset.
+#
+# Turn parts on or off for this repo's kind with the parameters below.
+
+trigger:
+  branches:
+    include: [main]
+  tags:
+    include: ['v*']
+
+pr:
+  branches:
+    include: [main]
+
+parameters:
+  - name: dotnet
+    type: boolean
+    default: true
+  - name: angular
+    type: boolean
+    default: false
+  - name: terraform
+    type: boolean
+    default: false
+  - name: nugetPackage
+    type: boolean
+    default: false
+  - name: npmPackage
+    type: boolean
+    default: false
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: validate
+    displayName: Validate
+    jobs:
+      - job: secret_scan
+        displayName: Secret scan
+        steps:
+          - checkout: self
+            fetchDepth: 0
+          # Replace with the team's scanner if it has one. Scans the commits in this build.
+          - script: |
+              set -euo pipefail
+              docker run --rm -v "$(Build.SourcesDirectory):/repo" zricethezav/gitleaks:<version> \
+                git /repo --redact --no-banner --log-opts="--max-count=50"
+            displayName: gitleaks
+
+      - ${{ if parameters.dotnet }}:
+          - job: dotnet
+            displayName: .NET build and test
+            steps:
+              - template: templates/dotnet-build.yml
+
+      - ${{ if parameters.angular }}:
+          - job: angular
+            displayName: Angular lint, test and build
+            steps:
+              - template: templates/angular-build.yml
+                parameters:
+                  workingDirectory: web
+
+      - ${{ if parameters.terraform }}:
+          - job: terraform
+            displayName: Terraform checks and plan
+            steps:
+              - template: templates/terraform.yml
+                parameters:
+                  workingDirectory: infra/envs/dev
+                  plan: true
+
+  - ${{ if or(parameters.nugetPackage, parameters.npmPackage) }}:
+      - stage: package
+        displayName: Package
+        dependsOn: validate
+        jobs:
+          - ${{ if parameters.nugetPackage }}:
+              - job: nuget
+                displayName: Pack (publish on main or tag)
+                steps:
+                  - template: templates/nuget-pack.yml
+                    parameters:
+                      publish: ${{ or(eq(variables['Build.SourceBranch'], 'refs/heads/main'), startsWith(variables['Build.SourceBranch'], 'refs/tags/v')) }}
+          - ${{ if parameters.npmPackage }}:
+              - job: npm
+                displayName: Pack (publish on main or tag)
+                steps:
+                  - template: templates/npm-pack.yml
+                    parameters:
+                      publish: ${{ or(eq(variables['Build.SourceBranch'], 'refs/heads/main'), startsWith(variables['Build.SourceBranch'], 'refs/tags/v')) }}

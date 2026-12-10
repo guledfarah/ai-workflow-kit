@@ -1,0 +1,45 @@
+# Build and pack a shared npm package (ng-packagr) on every build; publish to the team's feed only when publish is true.
+# Agents never run `npm publish`; this pipeline does.
+parameters:
+  - name: workingDirectory
+    type: string
+    default: .
+  - name: distDirectory
+    type: string
+    default: 'dist/<package>'
+  - name: publish
+    type: boolean
+    default: false
+
+steps:
+  - task: NodeTool@0
+    inputs:
+      versionFilePath: ${{ parameters.workingDirectory }}/.nvmrc
+
+  - task: npmAuthenticate@0
+    inputs:
+      workingFile: ${{ parameters.workingDirectory }}/.npmrc
+
+  - script: npm ci
+    displayName: Install
+    workingDirectory: ${{ parameters.workingDirectory }}
+
+  - script: |
+      set -euo pipefail
+      ref="$(Build.SourceBranch)"
+      if [[ "$ref" == refs/tags/v* ]]; then v="${ref#refs/tags/v}"; else v="0.0.0-ci.$(Build.BuildId)"; fi
+      npx ng build --configuration production
+      cd "${{ parameters.distDirectory }}"
+      npm version "$v" --no-git-tag-version
+      npm pack --pack-destination "$(Build.ArtifactStagingDirectory)/npm"
+    displayName: Build, version and pack
+    workingDirectory: ${{ parameters.workingDirectory }}
+
+  - publish: $(Build.ArtifactStagingDirectory)/npm
+    artifact: npm
+    displayName: Keep the tarball as an artifact
+
+  - ${{ if parameters.publish }}:
+      - script: npm publish "${{ parameters.distDirectory }}"
+        displayName: Publish to the feed
+        workingDirectory: ${{ parameters.workingDirectory }}

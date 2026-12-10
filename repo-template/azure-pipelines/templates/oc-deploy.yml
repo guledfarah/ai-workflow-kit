@@ -1,0 +1,48 @@
+# Deploy to one OpenShift environment: apply the overlay with the image built in CI, wait for the rollout, smoke test.
+# Used only from deploy.yml inside a deployment job whose environment carries the approvals.
+parameters:
+  - name: environment
+    type: string
+  - name: openshiftConnection
+    type: string
+    default: '<openshift-service-connection>'
+  - name: namespace
+    type: string
+  - name: deployment
+    type: string
+  - name: image
+    type: string
+  - name: healthUrl
+    type: string
+
+steps:
+  - checkout: self
+
+  # Uses the OpenShift extension's oc tasks; swap for the team's login step if it differs.
+  - task: oc-setup@3
+    displayName: Log in to OpenShift
+    inputs:
+      connectionType: OpenShift Connection Service
+      openshiftService: ${{ parameters.openshiftConnection }}
+
+  - script: |
+      set -euo pipefail
+      cd deploy/overlays/${{ parameters.environment }}
+      kustomize edit set image app=${{ parameters.image }}
+      oc apply -n ${{ parameters.namespace }} -k .
+      oc rollout status deploy/${{ parameters.deployment }} -n ${{ parameters.namespace }} --timeout=10m
+    displayName: Apply and wait for the rollout
+
+  - script: |
+      set -euo pipefail
+      for i in 1 2 3 4 5; do
+        if curl -fsS --max-time 10 "${{ parameters.healthUrl }}" > /dev/null; then echo "healthy"; exit 0; fi
+        sleep 10
+      done
+      echo "##vso[task.logissue type=error]Health check failed after rollout"
+      exit 1
+    displayName: Smoke test
+
+  - script: oc rollout undo deploy/${{ parameters.deployment }} -n ${{ parameters.namespace }}
+    displayName: Roll back on failure
+    condition: failed()

@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""kit-check-slice <spec-or-card> <AC>…
+
+Before a PR: lists what the slice still lacks. Run it from anywhere in the repo.
+
+  <spec-or-card>  a spec id (docs/specs/<id>-*/spec.md, e.g. 040) or a card id (e.g. AB1234 or GH56)
+  <AC>…           the ACs this slice covers: full ids (AC-040-03, AB1234-01) or just their numbers (03)
+
+Checks:
+- each AC is written down: in the spec, or for a card in docs/work/<card>.md when the brief is kept there
+  (a brief kept in the commit or PR is not checked here);
+- each AC has a test tagged with it: [Trait("AC", "<AC>")] in C#, or a test name starting with it in
+  *.spec.ts / *.test.ts (it('<AC> …') or test('<AC> …'));
+- compared with the merge base of origin/<main> (main from .claude/ai-kit.json): CHANGELOG.md changed when the repo
+  has one, and for a spec, the spec and docs/roadmap.md changed too.
+Exit: 0 nothing missing, 1 something missing, 2 usage.
+"""
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+
+SKIP_DIRS = {"node_modules", "bin", "obj", "dist", ".angular", ".git", ".cache", "coverage"}
+TEST_FILE = re.compile(r"(?:\.cs|\.(?:spec|test)\.[cm]?[jt]sx?)$")
+
+
+def git(root, *args):
+    result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+    return result.returncode, result.stdout.strip()
+
+
+def main_branch(root):
+    try:
+        with open(os.path.join(root, ".claude", "ai-kit.json"), encoding="utf-8") as f:
+            value = json.load(f).get("main")
+        return value if isinstance(value, str) and value else "main"
+    except (OSError, ValueError, AttributeError):
+        return "main"
+
+
+def full_ids(target, acs, is_spec):
+    prefix = f"AC-{target}-" if is_spec else f"{target}-"
+    return [prefix + ac if ac.isdigit() else ac for ac in acs]
+
+
+def tagged_tests(root):
+    """Every AC id some test is tagged with."""
+    patterns = [re.compile(r'Trait\(\s*"AC"\s*,\s*"([^"]+)"'),
+                re.compile(r"""\b(?:it|test)\s*\(\s*['"`]([A-Za-z]+[-\w]*-\d+)\b""")]
+    found = set()
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        for name in files:
+            if TEST_FILE.search(name):
+                try:
+                    with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as f:
+                        text = f.read()
+                except OSError:
+                    continue
+                for pattern in patterns:
+                    found.update(pattern.findall(text))
+    return found
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help") or len(argv) < 2:
+        print(__doc__.strip(), file=sys.stdout if argv[:1] in (["-h"], ["--help"]) else sys.stderr)
+        return 0 if argv[:1] in (["-h"], ["--help"]) else 2
+    code, root = git(os.getcwd(), "rev-parse", "--show-toplevel")
+    if code != 0:
+        print("kit-check-slice: not inside a git repo", file=sys.stderr)
+        return 2
+    target, acs = argv[0], argv[1:]
+    specs = glob.glob(os.path.join(root, "docs", "specs", f"{glob.escape(target)}-*", "spec.md"))
+    is_spec = bool(specs)
+    doc = specs[0] if is_spec else os.path.join(root, "docs", "work", f"{target}.md")
+    missing = []
+    try:
+        with open(doc, encoding="utf-8") as f:
+            doc_text = f.read()
+    except OSError:
+        doc_text = None
+    ids = full_ids(target, acs, is_spec)
+    tested = tagged_tests(root)
+    for ac in ids:
+        if doc_text is not None and not re.search(rf"\b{re.escape(ac)}\b", doc_text):
+            missing.append(f"{ac}: not in {os.path.relpath(doc, root)}")
+        if ac not in tested:
+            missing.append(f"{ac}: no test tagged with it")
+    main = main_branch(root)
+    code, base = git(root, "merge-base", "HEAD", f"origin/{main}")
+    if code != 0:
+        missing.append(f"no merge base with origin/{main}: fetch it, then run again")
+    else:
+        _, committed = git(root, "diff", "--name-only", base, "HEAD")
+        _, working = git(root, "diff", "--name-only", "HEAD")
+        changed = set(committed.splitlines()) | set(working.splitlines())
+        required = ["CHANGELOG.md"] if os.path.isfile(os.path.join(root, "CHANGELOG.md")) else []
+        if is_spec:
+            required.append(os.path.relpath(doc, root).replace(os.sep, "/"))
+            if os.path.isfile(os.path.join(root, "docs", "roadmap.md")):
+                required.append("docs/roadmap.md")
+        missing += [f"{path}: not changed on this branch" for path in required if path not in changed]
+    where = os.path.relpath(doc, root) if doc_text is not None else "the brief (commit or PR; not checked)"
+    print(f"kit-check-slice {target}: {len(ids)} AC(s), written in {where}")
+    if missing:
+        print("\n".join(f"MISSING {m}" for m in missing))
+        return 1
+    print("OK nothing missing")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

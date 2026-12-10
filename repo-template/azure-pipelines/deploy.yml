@@ -1,0 +1,93 @@
+# Deploy: build the image once, promote it dev → test → prod.
+# Approvals and checks live on the Azure DevOps environments (prod: required approvers, branch control = main).
+# Agents never queue this (`az pipelines run` asks); people approve each environment.
+
+trigger: none
+
+resources:
+  pipelines:
+    - pipeline: ci
+      source: '<ci pipeline name>'
+      trigger:
+        branches:
+          include: [main]
+
+variables:
+  imageRepository: '<registry>/<namespace>/<app>'
+  imageTag: '$(resources.pipeline.ci.runID)'
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: image
+    displayName: Build image
+    jobs:
+      - job: build
+        steps:
+          - checkout: self
+          # Use the team's registry service connection and build task (Docker@2, buildah or an OpenShift BuildConfig).
+          - task: Docker@2
+            displayName: Build and push
+            inputs:
+              containerRegistry: '<registry-service-connection>'
+              repository: $(imageRepository)
+              command: buildAndPush
+              Dockerfile: Dockerfile
+              tags: $(imageTag)
+
+  - stage: dev
+    dependsOn: image
+    jobs:
+      - deployment: deploy
+        environment: myapp-dev
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - template: templates/oc-deploy.yml
+                  parameters:
+                    environment: dev
+                    namespace: myapp-dev
+                    deployment: myapp-api
+                    image: $(imageRepository):$(imageTag)
+                    healthUrl: 'https://<dev host>/health/ready'
+
+  - stage: test
+    dependsOn: dev
+    jobs:
+      - deployment: deploy
+        environment: myapp-test
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - template: templates/oc-deploy.yml
+                  parameters:
+                    environment: test
+                    namespace: myapp-test
+                    deployment: myapp-api
+                    image: $(imageRepository):$(imageTag)
+                    healthUrl: 'https://<test host>/health/ready'
+
+  - stage: prod
+    dependsOn: test
+    condition: and(succeeded(), eq(variables['resources.pipeline.ci.sourceBranch'], 'refs/heads/main'))
+    jobs:
+      - deployment: deploy
+        environment: myapp-prod
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - template: templates/oc-deploy.yml
+                  parameters:
+                    environment: prod
+                    namespace: myapp-prod
+                    deployment: myapp-api
+                    image: $(imageRepository):$(imageTag)
+                    healthUrl: 'https://<prod host>/health/ready'
+
+# Lambda or infra repos: replace the stages above with Terraform plan (CI) and a gated apply per environment:
+#   - template: templates/terraform.yml
+#     parameters: { workingDirectory: infra/envs/prod, plan: false, apply: true }

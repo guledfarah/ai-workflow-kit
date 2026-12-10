@@ -1,0 +1,9 @@
+{
+  "main": "main",
+  "checks": ["ci"],
+  "reviewers": ["code-reviewer", "security-auditor", "db-specialist", "ux-a11y-reviewer", "platform-reviewer"],
+  "protected": [],
+  "read_only": ["legacy/"],
+  "deploy_workflow": "",
+  "journal": "docs/ops/journal.md"
+}

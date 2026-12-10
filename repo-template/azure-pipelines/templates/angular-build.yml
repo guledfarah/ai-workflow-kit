@@ -1,0 +1,65 @@
+# Angular install, lint, unit tests, production build; Playwright e2e on main.
+parameters:
+  - name: workingDirectory
+    type: string
+    default: web
+  - name: e2e
+    type: boolean
+    default: true
+
+steps:
+  - task: NodeTool@0
+    displayName: Use Node from .nvmrc
+    inputs:
+      versionFilePath: ${{ parameters.workingDirectory }}/.nvmrc
+
+  - task: npmAuthenticate@0
+    displayName: Authenticate to the team's feed
+    inputs:
+      workingFile: ${{ parameters.workingDirectory }}/.npmrc
+
+  - task: Cache@2
+    displayName: Cache npm
+    inputs:
+      key: 'npm | "$(Agent.OS)" | ${{ parameters.workingDirectory }}/package-lock.json'
+      restoreKeys: 'npm | "$(Agent.OS)"'
+      path: $(Pipeline.Workspace)/.npm
+
+  - script: npm ci --cache $(Pipeline.Workspace)/.npm
+    displayName: Install
+    workingDirectory: ${{ parameters.workingDirectory }}
+
+  - script: npx ng lint
+    displayName: Lint
+    workingDirectory: ${{ parameters.workingDirectory }}
+
+  - script: npx prettier --check .
+    displayName: Format check
+    workingDirectory: ${{ parameters.workingDirectory }}
+
+  # Adjust to the project's runner; it must write JUnit XML to test-results/.
+  - script: npm test -- --watch=false
+    displayName: Unit tests
+    workingDirectory: ${{ parameters.workingDirectory }}
+
+  - script: npx ng build --configuration production
+    displayName: Build
+    workingDirectory: ${{ parameters.workingDirectory }}
+
+  - ${{ if parameters.e2e }}:
+      - script: |
+          set -euo pipefail
+          npx playwright install --with-deps chromium
+          npx playwright test --reporter=junit
+        displayName: E2E (Playwright + axe)
+        condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+        workingDirectory: ${{ parameters.workingDirectory }}
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: test-results/e2e.xml
+
+  - task: PublishTestResults@2
+    displayName: Publish test results
+    condition: succeededOrFailed()
+    inputs:
+      testResultsFormat: JUnit
+      testResultsFiles: '${{ parameters.workingDirectory }}/test-results/**/*.xml'

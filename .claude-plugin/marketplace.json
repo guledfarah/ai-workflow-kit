@@ -1,0 +1,17 @@
+{
+  "name": "ai-workflow-kit",
+  "owner": {
+    "name": "<team>"
+  },
+  "metadata": {
+    "description": "Spec- and card-driven AI workflow for .NET Web APIs, Angular, Kafka, DB2, DynamoDB, AWS Lambda, Terraform, OpenShift and Azure DevOps.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "ai-kit",
+      "source": "./plugin",
+      "description": "Skills, review agents, guard hooks and test tools for Claude Code and VS Code Copilot."
+    }
+  ]
+}

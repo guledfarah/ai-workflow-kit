@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""kit-sibling list | tree <repo> [path] [--ref R] | read <repo> <path> [--ref R]  [--fresh]
+
+Reads another repo of the system without cloning it: read-only, and only repos listed in this repo's
+docs/architecture/system-map.md (an unlisted repo is refused). Use it to check a sibling's contract before changing
+one: an API's OpenAPI document, a Kafka event schema, a shared package's public API, legacy C++ sources.
+
+  list                     the repos the system map lists
+  tree <repo> [path]       one folder of <repo> (default: its root)
+  read <repo> <path>       one file of <repo>, printed as text
+  --ref R                  a branch, tags/<tag> or a commit SHA (default: the map's default branch)
+  --fresh                  skip the cache
+
+GitHub repos are read with `gh api` (GET), Azure DevOps repos with `az devops invoke` (GET), using the sign-in
+those CLIs already have. Results are cached for 15 minutes (a commit SHA: for good) under ${CLAUDE_PLUGIN_DATA}
+or ~/.cache/ai-kit. Nothing is ever written to a sibling repo.
+Exit: 0 ok, 1 not found or refused, 2 usage, 3 CLI missing or signed out.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+
+MAP = os.path.join("docs", "architecture", "system-map.md")
+NAME_PART = re.compile(r"^[A-Za-z0-9_.-]+$")
+SHA = re.compile(r"^[0-9a-f]{40}$")
+TTL = 15 * 60
+MAX_BYTES = 400_000
+
+
+class Refused(Exception):
+    pass
+
+
+class CliError(Exception):
+    pass
+
+
+def run_cli(cmd):
+    """Runs a CLI without a shell; returns (exit code, stdout, stderr). Tests replace it."""
+    if shutil.which(cmd[0]) is None:
+        raise CliError(f"{cmd[0]} is not installed (see the kit README, prerequisites)")
+    result = subprocess.run(cmd, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)
+    return result.returncode, result.stdout, result.stderr
+
+
+def repo_root(cwd):
+    path = os.path.abspath(cwd)
+    while not os.path.exists(os.path.join(path, ".git")):
+        parent = os.path.dirname(path)
+        if parent == path:
+            return os.path.abspath(cwd)
+        path = parent
+    return path
+
+
+def cells(line):
+    return [c.strip().strip("`").strip() for c in line.strip().strip("|").split("|")]
+
+
+def load_map(root):
+    """The repos in the system map: {lower name: {name, host, location, branch}}."""
+    path = os.path.join(root, MAP)
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        raise Refused(f"no {MAP} in this repo: kit-sibling reads only the repos it lists") from None
+    repos, header = {}, None
+    for line in lines:
+        if not line.lstrip().startswith("|"):
+            header = None
+            continue
+        row = cells(line)
+        if header is None:
+            header = [c.lower() for c in row]
+            continue
+        if all(set(c) <= set("-: ") for c in row):
+            continue
+        entry = dict(zip(header, row))
+        name, host, location = entry.get("repo", ""), entry.get("host", "").lower(), entry.get("location", "")
+        if not name or host not in ("github", "azdo"):
+            continue
+        parts = location.split("/")
+        if len(parts) != (2 if host == "github" else 3) or not all(NAME_PART.match(p) for p in parts):
+            continue
+        repos[name.lower()] = {"name": name, "host": host, "location": location,
+                               "branch": entry.get("default branch", "") or "main"}
+    return repos
+
+
+def find(repos, name):
+    repo = repos.get(name.lower())
+    if repo is None:
+        known = ", ".join(r["name"] for r in repos.values()) or "none"
+        raise Refused(f"'{name}' is not in {MAP} (listed: {known}). Add it there first, with the user's OK.")
+    return repo
+
+
+def clean_path(path):
+    path = path.replace("\\", "/").strip("/")
+    if any(part in ("..", ".") for part in path.split("/")):
+        raise Refused("paths must not contain . or .. segments")
+    return path
+
+
+def check_ref(ref):
+    if not re.match(r"^[A-Za-z0-9_./-]+$", ref) or ".." in ref:
+        raise Refused(f"bad ref '{ref}'")
+    return ref
+
+
+def github_cmd(repo, path, ref, raw):
+    owner_repo = repo["location"]
+    url = f"repos/{owner_repo}/contents/{urllib.parse.quote(path)}?ref={urllib.parse.quote(ref, safe='')}"
+    cmd = ["gh", "api", "--method", "GET", url]
+    if raw:
+        cmd += ["-H", "Accept: application/vnd.github.raw+json"]
+    return cmd
+
+
+def azdo_cmd(repo, path, ref, content):
+    org, project, name = repo["location"].split("/")
+    if SHA.match(ref):
+        kind, version = "commit", ref
+    elif ref.startswith("tags/"):
+        kind, version = "tag", ref[5:]
+    else:
+        kind, version = "branch", ref.removeprefix("heads/")
+    query = [f"path=/{path}", f"versionDescriptor.version={version}", f"versionDescriptor.versionType={kind}"]
+    query += ["includeContent=true"] if content else ["recursionLevel=OneLevel"]
+    return ["az", "devops", "invoke", "--http-method", "GET", "--area", "git", "--resource", "items",
+            "--organization", f"https://dev.azure.com/{org}",
+            "--route-parameters", f"project={project}", f"repositoryId={name}",
+            "--query-parameters", *query, "--api-version", "7.1", "--output", "json"]
+
+
+def fetch(cmd):
+    code, out, err = run_cli(cmd)
+    if code != 0:
+        first = next((line for line in err.splitlines() if line.strip()), "no details")[:300]
+        if re.search(r"(?i)not found|404|could not be found|does not exist|TF401174|TF401019", err):
+            raise Refused(f"not found: {first}")
+        if re.search(r"(?i)auth|login|401|403|credential|unauthori", err):
+            raise CliError(f"{cmd[0]} is not signed in or has no access ({first}). Run `gh auth login` "
+                           "or `az login` yourself; the agent never signs in for you.")
+        raise CliError(f"{cmd[0]} failed: {first}")
+    return out
+
+
+def cache_dir():
+    base = os.environ.get("CLAUDE_PLUGIN_DATA") or os.path.join(os.path.expanduser("~"), ".cache", "ai-kit")
+    return os.path.join(base, "siblings")
+
+
+def cached(key, ref, fresh, produce):
+    path = os.path.join(cache_dir(), hashlib.sha256(key.encode()).hexdigest() + ".txt")
+    if not fresh:
+        try:
+            age = time.time() - os.path.getmtime(path)
+            if SHA.match(ref) or age < TTL:
+                with open(path, encoding="utf-8") as f:
+                    return f.read()
+        except OSError:
+            pass
+    text = produce()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+    except OSError:
+        pass
+    return text
+
+
+def tree(repo, path, ref):
+    if repo["host"] == "github":
+        items = json.loads(fetch(github_cmd(repo, path, ref, raw=False)))
+        if isinstance(items, dict):
+            raise Refused(f"{path} is a file: use read")
+        rows = [(i.get("type") == "dir", i.get("name", "")) for i in items]
+    else:
+        items = json.loads(fetch(azdo_cmd(repo, path, ref, content=False))).get("value", [])
+        base = ("/" + path).rstrip("/")  # OneLevel lists the folder itself too: leave it out
+        rows = [(bool(i.get("isFolder")), i["path"].rsplit("/", 1)[-1]) for i in items
+                if i.get("path") and i["path"].rstrip("/") != base]
+    lines = [name + "/" if is_dir else name for is_dir, name in sorted(rows, key=lambda r: (not r[0], r[1].lower()))]
+    return "\n".join(lines) + "\n"
+
+
+def read(repo, path, ref):
+    if not path:
+        raise Refused("read needs a file path")
+    if repo["host"] == "github":
+        text = fetch(github_cmd(repo, path, ref, raw=True))
+    else:
+        item = json.loads(fetch(azdo_cmd(repo, path, ref, content=True)))
+        if item.get("isFolder"):
+            raise Refused(f"{path} is a folder: use tree")
+        text = item.get("content") or ""
+    if "\x00" in text[:8000]:
+        return f"(binary file, {len(text)} bytes: not shown)\n"
+    if len(text) > MAX_BYTES:
+        text = text[:MAX_BYTES] + f"\n… truncated at {MAX_BYTES} characters\n"
+    return text
+
+
+def parse_args(argv):
+    opts = {"ref": None, "fresh": False, "args": []}
+    it = iter(argv)
+    for arg in it:
+        if arg == "--ref":
+            opts["ref"] = next(it, None)
+            if not opts["ref"]:
+                raise ValueError("--ref needs a value")
+        elif arg == "--fresh":
+            opts["fresh"] = True
+        elif arg.startswith("-"):
+            raise ValueError(f"unknown option {arg}")
+        else:
+            opts["args"].append(arg)
+    if not opts["args"] or opts["args"][0] not in ("list", "tree", "read"):
+        raise ValueError("give list, tree or read")
+    limits = {"list": (1, 1), "tree": (2, 3), "read": (3, 3)}[opts["args"][0]]
+    if not limits[0] <= len(opts["args"]) <= limits[1]:
+        raise ValueError(f"wrong number of arguments for {opts['args'][0]}")
+    return opts
+
+
+def main(argv, out=sys.stdout):
+    if argv[:1] in (["-h"], ["--help"]):
+        print(__doc__.strip(), file=out)
+        return 0
+    try:
+        opts = parse_args(argv)
+    except ValueError as error:
+        print(f"kit-sibling: {error}. See kit-sibling --help.", file=sys.stderr)
+        return 2
+    try:
+        repos = load_map(repo_root(os.getcwd()))
+        command, *rest = opts["args"]
+        if command == "list":
+            for r in sorted(repos.values(), key=lambda r: r["name"].lower()):
+                print(f"{r['name']}\t{r['host']}\t{r['location']}\t{r['branch']}", file=out)
+            return 0
+        repo = find(repos, rest[0])
+        path = clean_path(rest[1] if len(rest) > 1 else "")
+        ref = check_ref(opts["ref"] or repo["branch"])
+        key = "\n".join([command, repo["host"], repo["location"], ref, path])
+        action = tree if command == "tree" else read
+        out.write(cached(key, ref, opts["fresh"], lambda: action(repo, path, ref)))
+        return 0
+    except Refused as error:
+        print(f"kit-sibling: {error}", file=sys.stderr)
+        return 1
+    except CliError as error:
+        print(f"kit-sibling: {error}", file=sys.stderr)
+        return 3
+    except (ValueError, AttributeError) as error:
+        print(f"kit-sibling: unexpected reply from the host CLI ({type(error).__name__})", file=sys.stderr)
+        return 3
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

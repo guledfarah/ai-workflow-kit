@@ -1,0 +1,44 @@
+# Pack a shared NuGet package on every build; push to the team's feed only when publish is true (main or a tag).
+# Agents never run `dotnet nuget push`; this pipeline does.
+parameters:
+  - name: projects
+    type: string
+    default: 'src/**/*.csproj'
+  - name: feed
+    type: string
+    default: '<project>/<feed>'
+  - name: publish
+    type: boolean
+    default: false
+
+steps:
+  - task: UseDotNet@2
+    inputs:
+      useGlobalJson: true
+
+  - task: NuGetAuthenticate@1
+
+  # Version comes from the tag (vMAJOR.MINOR.PATCH) or a prerelease suffix on main; use GitVersion if the team does.
+  - script: |
+      set -euo pipefail
+      ref="$(Build.SourceBranch)"
+      if [[ "$ref" == refs/tags/v* ]]; then v="${ref#refs/tags/v}"; else v="0.0.0-ci.$(Build.BuildId)"; fi
+      echo "##vso[task.setvariable variable=PackageVersion]$v"
+    displayName: Work out the version
+
+  - script: dotnet pack ${{ parameters.projects }} -c Release -p:PackageVersion=$(PackageVersion) -o $(Build.ArtifactStagingDirectory)/nuget
+    displayName: Pack
+
+  - publish: $(Build.ArtifactStagingDirectory)/nuget
+    artifact: nuget
+    displayName: Keep the packages as an artifact
+
+  - ${{ if parameters.publish }}:
+      - task: NuGetCommand@2
+        displayName: Push to the feed
+        inputs:
+          command: push
+          packagesToPush: '$(Build.ArtifactStagingDirectory)/nuget/*.nupkg'
+          nuGetFeedType: internal
+          publishVstsFeed: ${{ parameters.feed }}
+          allowPackageConflicts: false

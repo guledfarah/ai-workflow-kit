@@ -1,0 +1,57 @@
+# .NET restore, build (warnings as errors), format check, test with results and coverage.
+parameters:
+  - name: solution
+    type: string
+    default: '*.slnx'
+  - name: feedRestore
+    type: boolean
+    default: true
+
+steps:
+  - task: UseDotNet@2
+    displayName: Use .NET SDK from global.json
+    inputs:
+      useGlobalJson: true
+
+  - ${{ if parameters.feedRestore }}:
+      - task: NuGetAuthenticate@1
+        displayName: Authenticate to the team's feed
+
+  - task: Cache@2
+    displayName: Cache NuGet packages
+    inputs:
+      key: 'nuget | "$(Agent.OS)" | **/packages.lock.json'
+      restoreKeys: 'nuget | "$(Agent.OS)"'
+      path: $(Pipeline.Workspace)/.nuget/packages
+    env:
+      NUGET_PACKAGES: $(Pipeline.Workspace)/.nuget/packages
+
+  - script: dotnet restore ${{ parameters.solution }} --locked-mode
+    displayName: Restore
+    env:
+      NUGET_PACKAGES: $(Pipeline.Workspace)/.nuget/packages
+
+  - script: dotnet build ${{ parameters.solution }} --no-restore -c Release -warnaserror
+    displayName: Build
+
+  - script: dotnet format ${{ parameters.solution }} --no-restore --verify-no-changes
+    displayName: Format check
+
+  - script: >
+      dotnet test ${{ parameters.solution }} --no-build -c Release
+      --logger trx --results-directory $(Agent.TempDirectory)/tests
+      --collect "XPlat Code Coverage"
+    displayName: Test
+
+  - task: PublishTestResults@2
+    displayName: Publish test results
+    condition: succeededOrFailed()
+    inputs:
+      testResultsFormat: VSTest
+      testResultsFiles: '$(Agent.TempDirectory)/tests/**/*.trx'
+
+  - task: PublishCodeCoverageResults@2
+    displayName: Publish coverage
+    condition: succeededOrFailed()
+    inputs:
+      summaryFileLocation: '$(Agent.TempDirectory)/tests/**/coverage.cobertura.xml'

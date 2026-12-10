@@ -1,0 +1,64 @@
+# Terraform checks and plan (CI), or apply of a reviewed plan (deploy, gated by an environment approval).
+# Agents never run apply; only this template does, in a stage behind an approval.
+parameters:
+  - name: workingDirectory
+    type: string
+  - name: plan
+    type: boolean
+    default: true
+  - name: apply
+    type: boolean
+    default: false
+  - name: awsServiceConnection
+    type: string
+    default: '<aws-service-connection>'
+  - name: planArtifact
+    type: string
+    default: tfplan
+
+steps:
+  # Install terraform and tflint with the team's tool installer task or a pinned container image.
+  - script: |
+      set -euo pipefail
+      terraform version
+      terraform fmt -check -recursive
+    displayName: Terraform fmt
+    workingDirectory: ${{ parameters.workingDirectory }}
+
+  - task: AWSShellScript@1
+    displayName: Init, validate, lint and plan
+    inputs:
+      awsCredentials: ${{ parameters.awsServiceConnection }}
+      scriptType: inline
+      inlineScript: |
+        set -euo pipefail
+        terraform init -input=false
+        terraform validate
+        tflint --recursive
+        if [ "${{ parameters.plan }}" = "True" ]; then
+          terraform plan -input=false -lock-timeout=5m -out=tfplan
+          terraform show -no-color tfplan > tfplan.txt
+        fi
+      workingDirectory: ${{ parameters.workingDirectory }}
+
+  - ${{ if parameters.plan }}:
+      - publish: ${{ parameters.workingDirectory }}/tfplan.txt
+        artifact: ${{ parameters.planArtifact }}-text
+        displayName: Publish plan (text, for review)
+      - publish: ${{ parameters.workingDirectory }}/tfplan
+        artifact: ${{ parameters.planArtifact }}
+        displayName: Publish plan (binary, for apply)
+
+  - ${{ if parameters.apply }}:
+      - download: current
+        artifact: ${{ parameters.planArtifact }}
+      - task: AWSShellScript@1
+        displayName: Apply the reviewed plan
+        inputs:
+          awsCredentials: ${{ parameters.awsServiceConnection }}
+          scriptType: inline
+          inlineScript: |
+            set -euo pipefail
+            terraform init -input=false
+            terraform apply -input=false -lock-timeout=5m "$(Pipeline.Workspace)/${{ parameters.planArtifact }}/tfplan"
+          workingDirectory: ${{ parameters.workingDirectory }}

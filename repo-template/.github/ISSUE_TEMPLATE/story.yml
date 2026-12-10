@@ -1,0 +1,26 @@
+name: Story
+description: A change users will see, with acceptance criteria
+labels: [story]
+body:
+  - type: textarea
+    id: story
+    attributes:
+      label: Story
+      placeholder: As a <role>, I want <capability>, so that <benefit>.
+    validations:
+      required: true
+  - type: textarea
+    id: acs
+    attributes:
+      label: Acceptance criteria
+      placeholder: "Given … When … Then …"
+    validations:
+      required: true
+  - type: textarea
+    id: mockups
+    attributes:
+      label: Mock-ups or screenshots
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes (contracts, data, other repos affected)

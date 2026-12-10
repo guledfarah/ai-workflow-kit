@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""kit-test [dotnet [Project…] | web [App…] | all] [--no-build] [--hang-timeout S] [-- test options]
+
+Runs the repo's test suites one after another and reports a stuck one within seconds. Agents run it in the background
+and watch its output; the guard_tests hook sends every other way of running tests here.
+
+  dotnet [Project…]  .NET test projects (*Tests.csproj outside bin/obj), all of them or those named (full name, or a
+                     unique part of it such as Api for MyApp.Api.Tests). Built once, then run with --no-build.
+  web [App…]         Node projects whose package.json has a "test" script (an Angular app, an npm library), all or
+                     those named by folder. Run with the lock file's package manager, CI=true and --watch=false,
+                     so `ng test`, Vitest, Jest and Karma never wait in watch mode.
+  all                both (the default).
+  -- options         passed to every run, e.g. kit-test dotnet Api -- --filter "FullyQualifiedName~Orders"
+
+Guards:
+- One suite per machine: a lock in the temp folder; exit 75 while another run holds it (parallel suites starve each
+  other and time out).
+- A run that prints nothing for --hang-timeout seconds (default 120) is reported as HANG with its last lines, and its
+  whole process tree is stopped.
+- Environment variables whose names look sensitive (ConnectionStrings__*, or containing KEY, TOKEN, SECRET, PASSWORD,
+  PASSWD, CREDENTIAL or PAT as a word) are removed before tests run, so no test, snapshot or log holds them. The build
+  keeps them, because a private feed restore may need them.
+Output: one line per event (LOG, BUILD, RUN, FAIL, PROGRESS every 30 s, HANG, DONE). Full logs go to
+.cache/ai-kit/test-runs/<UTC time>/ in the repo (gitignored; the last 5 runs are kept).
+Exit: 0 green, 1 failed or no tests, 2 usage or build, 7 hang, 75 busy.
+"""
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+SKIP_DIRS = {"node_modules", "bin", "obj", "dist", ".angular", ".git", ".cache", "coverage"}
+SENSITIVE_ENV = re.compile(r"(?i)^ConnectionStrings__|KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|(?:^|_)PAT(?:_|$)")
+FAIL_LINE = re.compile(r"^\s*(?:failed\s|Failed\s|FAIL\s|✗|×|✕)|\bFAILED\b")
+LOCK = os.path.join(tempfile.gettempdir(), "ai-kit-tests.lock")
+
+
+def usage(msg):
+    print(f"kit-test: {msg}. See kit-test --help.", file=sys.stderr)
+    return 2
+
+
+def repo_root(cwd):
+    path = os.path.abspath(cwd)
+    while not os.path.exists(os.path.join(path, ".git")):
+        parent = os.path.dirname(path)
+        if parent == path:
+            return os.path.abspath(cwd)
+        path = parent
+    return path
+
+
+def walk(root):
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        yield folder, files
+
+
+def dotnet_projects(root):
+    return sorted(os.path.join(folder, f) for folder, files in walk(root) for f in files
+                  if f.endswith(("Tests.csproj", "Test.csproj")))
+
+
+def web_projects(root):
+    found = []
+    for folder, files in walk(root):
+        if "package.json" in files:
+            try:
+                with open(os.path.join(folder, "package.json"), encoding="utf-8") as f:
+                    if "test" in (json.load(f).get("scripts") or {}):
+                        found.append(folder)
+            except (OSError, ValueError, AttributeError):
+                pass
+    return found
+
+
+def short(path):
+    return os.path.basename(path).removesuffix(".csproj").lower()
+
+
+def pick(candidates, names, label):
+    """The candidates the names select (exact, then a unique case-insensitive part); raises ValueError."""
+    if not names:
+        return candidates
+    chosen = []
+    for name in names:
+        exact = [p for p in candidates if short(p) == name.lower()]
+        hits = exact or [p for p in candidates if name.lower() in short(p)]
+        if len(hits) != 1:
+            known = ", ".join(short(p) for p in candidates) or "none"
+            raise ValueError(f"{label} '{name}' matches {len(hits)} (known: {known})")
+        chosen.append(hits[0])
+    return chosen
+
+
+def test_env(environ):
+    return {k: v for k, v in environ.items() if not SENSITIVE_ENV.search(k)}
+
+
+def web_command(folder, extra):
+    if os.path.isfile(os.path.join(folder, "pnpm-lock.yaml")):
+        return ["pnpm", "test", "--watch=false", *extra]
+    if os.path.isfile(os.path.join(folder, "yarn.lock")):
+        return ["yarn", "test", "--watch=false", *extra]
+    return ["npm", "test", "--", "--watch=false", *extra]
+
+
+def dotnet_command(project, root, extra):
+    """`dotnet test` for one project, in the runner the repo chose (global.json "test.runner")."""
+    try:
+        with open(os.path.join(root, "global.json"), encoding="utf-8") as f:
+            mtp = (json.load(f).get("test") or {}).get("runner") == "Microsoft.Testing.Platform"
+    except (OSError, ValueError, AttributeError):
+        mtp = False
+    if mtp:
+        return ["dotnet", "test", "--project", project, "--no-build", "--output", "detailed", *extra]
+    return ["dotnet", "test", project, "--no-build", "--logger", "console;verbosity=normal", *extra]
+
+
+def take_lock(lock=LOCK):
+    """True when this process now holds the machine-wide lock."""
+    for _ in range(2):
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode())
+            os.close(fd)
+            return True
+        except FileExistsError:
+            try:
+                with open(lock, encoding="utf-8") as f:
+                    holder = int(f.read().strip() or 0)
+                if holder > 0:
+                    os.kill(holder, 0)
+                    return False
+                raise ValueError("empty lock")
+            except (OSError, ValueError):
+                try:
+                    os.remove(lock)  # the holder is gone
+                except OSError:
+                    pass
+    return False
+
+
+def release_lock(lock=LOCK):
+    try:
+        with open(lock, encoding="utf-8") as f:
+            mine = f.read().strip() == str(os.getpid())
+        if mine:
+            os.remove(lock)
+    except OSError:
+        pass
+
+
+def stop(proc):
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+        else:
+            os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        proc.kill()
+
+
+def run_one(name, cmd, cwd, env, log_path, hang_timeout, out=sys.stdout):
+    """Runs one suite; returns its exit code, or None when it hung."""
+    print(f"RUN {name}", file=out, flush=True)
+    start = last_progress = time.monotonic()
+    last_output = [start]
+    tail, failed = [], [0]
+    if os.name == "nt":
+        kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    else:
+        kwargs = {"start_new_session": True}
+    with open(log_path, "w", encoding="utf-8", errors="replace") as log:
+        try:
+            proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True, errors="replace", **kwargs)
+        except OSError as error:
+            print(f"DONE {name} could not start {cmd[0]}: {error.strerror}", file=out, flush=True)
+            return 127
+
+        def pump():
+            for line in proc.stdout:
+                log.write(line)
+                last_output[0] = time.monotonic()
+                tail.append(line.rstrip())
+                del tail[:-15]
+                if FAIL_LINE.search(line):
+                    failed[0] += 1
+                    print(f"FAIL {line.strip()[:240]}", file=out, flush=True)
+        reader = threading.Thread(target=pump, daemon=True)
+        reader.start()
+        hung = False
+        while proc.poll() is None:
+            time.sleep(0.2)
+            now = time.monotonic()
+            if now - last_output[0] > hang_timeout:
+                hung = True
+                print(f"HANG {name}: no output for {hang_timeout:g} s; stopping it. Last lines:", file=out)
+                for line in tail[-10:]:
+                    print(f"  {line[:240]}", file=out)
+                out.flush()
+                stop(proc)
+                break
+            if now - last_progress >= 30:
+                last_progress = now
+                print(f"PROGRESS {name} failures so far={failed[0]} {int(now - start)} s", file=out, flush=True)
+        reader.join(timeout=5)
+        proc.stdout.close()
+    code = proc.returncode
+    verdict = "hung" if hung else ("green" if code == 0 else f"failed (log: {log_path})")
+    print(f"DONE {name} exit={code} {int(time.monotonic() - start)} s: {verdict}", file=out, flush=True)
+    return None if hung else code
+
+
+def new_run_dir(root):
+    runs = os.path.join(root, ".cache", "ai-kit", "test-runs")
+    run = os.path.join(runs, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()))
+    os.makedirs(run, exist_ok=True)
+    for old in sorted(os.listdir(runs), reverse=True)[5:]:
+        shutil.rmtree(os.path.join(runs, old), ignore_errors=True)
+    return run
+
+
+def parse_args(argv):
+    opts = {"kind": "all", "names": [], "build": True, "hang": 120.0, "extra": []}
+    if "--" in argv:
+        i = argv.index("--")
+        argv, opts["extra"] = argv[:i], argv[i + 1:]
+    it = iter(argv)
+    for arg in it:
+        if arg == "--no-build":
+            opts["build"] = False
+        elif arg == "--hang-timeout":
+            try:
+                opts["hang"] = float(next(it))
+            except (StopIteration, ValueError):
+                raise ValueError("--hang-timeout needs a number of seconds") from None
+        elif arg.startswith("-"):
+            raise ValueError(f"unknown option {arg}")
+        elif arg in ("dotnet", "web", "all") and opts["kind"] == "all" and not opts["names"]:
+            opts["kind"] = arg
+        elif opts["kind"] == "all":
+            raise ValueError(f"name '{arg}' needs dotnet or web before it")
+        else:
+            opts["names"].append(arg)
+    return opts
+
+
+def find_suites(root, opts):
+    suites = []
+    if opts["kind"] in ("dotnet", "all"):
+        projects = pick(dotnet_projects(root), opts["names"] if opts["kind"] == "dotnet" else [], "project")
+        suites += [("dotnet", os.path.basename(p).removesuffix(".csproj"), p) for p in projects]
+    if opts["kind"] in ("web", "all"):
+        apps = pick(web_projects(root), opts["names"] if opts["kind"] == "web" else [], "app")
+        suites += [("web", os.path.relpath(a, root).replace(os.sep, "/"), a) for a in apps]
+    return suites
+
+
+def build(root, projects):
+    """Builds once: the only project, else the repo's single solution, else each project. True when it built."""
+    targets = projects
+    if len(projects) > 1:
+        solutions = sorted(n for n in os.listdir(root) if n.endswith((".sln", ".slnx")))
+        if len(solutions) == 1:
+            targets = [os.path.join(root, solutions[0])]
+    for target in targets:
+        print(f"BUILD {os.path.relpath(target, root)}", flush=True)
+        result = subprocess.run(["dotnet", "build", target, "--nologo", "-v", "quiet"], cwd=root,
+                                capture_output=True, text=True, errors="replace")
+        if result.returncode != 0:
+            errors = sorted({line.strip() for line in result.stdout.splitlines() if ": error " in line})
+            print("\n".join(errors[:20]) or result.stdout[-2000:])
+            print("BUILD FAILED")
+            return False
+    return True
+
+
+def main(argv):
+    if argv[:1] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
+    try:
+        opts = parse_args(argv)
+        root = repo_root(os.getcwd())
+        suites = find_suites(root, opts)
+    except ValueError as error:
+        return usage(str(error))
+    if not suites:
+        print("NONE no test projects found (dotnet: *Tests.csproj; web: package.json with a test script)")
+        return 1
+    if not take_lock():
+        print(f"BUSY another test run holds {LOCK}. One suite at a time per machine: wait for it, then retry.",
+              file=sys.stderr)
+        return 75
+    try:
+        run = new_run_dir(root)
+        print(f"LOG {os.path.relpath(run, root)}", flush=True)
+        dotnet = [path for kind, _, path in suites if kind == "dotnet"]
+        if dotnet and opts["build"] and not build(root, dotnet):
+            return 2
+        env = test_env(os.environ)
+        env.setdefault("CI", "true")
+        status = 0
+        for kind, name, path in suites:
+            log = os.path.join(run, re.sub(r"[^\w.-]", "_", name) + ".log")
+            if kind == "dotnet":
+                cmd, cwd = dotnet_command(path, root, opts["extra"]), root
+            else:
+                cmd, cwd = web_command(path, opts["extra"]), path
+            code = run_one(name, cmd, cwd, env, log, opts["hang"])
+            if code is None:
+                status = 7
+            elif code != 0 and status == 0:
+                status = 1
+        return status
+    finally:
+        release_lock()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
