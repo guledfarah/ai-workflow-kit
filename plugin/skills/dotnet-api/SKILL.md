@@ -5,7 +5,7 @@ description: Build .NET 10 ASP.NET Core Web APIs. Covers Program.cs composition,
 # .NET Web API
 
 ## Composition (`Program.cs`)
-Order: configuration and options (`ValidateDataAnnotations().ValidateOnStart()`) → logging (Serilog) → `AddApplication()` / `AddInfrastructure(config)` → authentication and authorization → ProblemDetails + exception handler → rate limiter → CORS → OpenAPI → health checks. Pipeline: exception handler → HSTS (if TLS terminates here) → CORS → authentication → authorization → rate limiter → endpoints. Keep `Program.cs` short; group registrations in extension methods per layer.
+Order: configuration and options (`ValidateDataAnnotations().ValidateOnStart()`) → logging (Serilog compact JSON to stdout, with the trace enricher) and tracing (Splunk APM via OpenTelemetry; `/ai-kit:splunk`) → `AddApplication()` / `AddInfrastructure(config)` → authentication and authorization → ProblemDetails + exception handler → rate limiter → CORS → OpenAPI → health checks. Pipeline: exception handler → HSTS (if TLS terminates here) → CORS → authentication → authorization → rate limiter → endpoints. Keep `Program.cs` short; group registrations in extension methods per layer.
 
 ## Endpoints
 - Use the repo's style: controllers (`[ApiController]`) or minimal APIs with `MapGroup("/orders").RequireAuthorization(Policies.Customer)`. Don't mix styles in one service.
@@ -21,7 +21,7 @@ Order: configuration and options (`ValidateDataAnnotations().ValidateOnStart()`)
 
 ## Security
 - `AddAuthentication().AddJwtBearer(...)` with authority and audience from configuration; policies in one `Policies` class; a fallback policy requiring an authenticated user.
-- CORS: exact Angular origins per environment from configuration.
+- CORS: exact Angular origins per environment from configuration, and `WithExposedHeaders("Server-Timing")` so that Splunk RUM can link browser requests to APM traces.
 - Rate limiting: per-user partitions on writes and expensive queries.
 - Details: `app-security`.
 

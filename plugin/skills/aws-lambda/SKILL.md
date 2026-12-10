@@ -33,6 +33,7 @@ description: Build .NET Lambda functions. Covers handler shape (Lambda Annotatio
 
 ## Observability
 Powertools for AWS Lambda (.NET): structured logging with the correlation ID, metrics (EMF), tracing (X-Ray) as the team uses. No PII or event bodies in logs.
+Logs reach Splunk from CloudWatch Logs through the team's forwarder. Check which index and fields it uses and record them in `conventions.md` (Observability). Log the same `service`, `env`, `version` and `trace_id` fields as the APIs, so one search covers both (`/ai-kit:splunk`).
 
 ## Packaging and deployment
 - Build in the pipeline (`dotnet lambda package` or `dotnet publish` to a zip/image); Terraform deploys (`aws_lambda_function`, aliases and versions for safe rollout). Agents never run `aws lambda update-function-code` (`guard-platform` asks).

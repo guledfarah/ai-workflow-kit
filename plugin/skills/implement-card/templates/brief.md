@@ -50,6 +50,8 @@ Per-repo tasks (multi-repo cards, in dependency order):
 
 DB2 schema changes needed (for the DBA, not for this work): <none | the request>
 
+Observability: <none | new log events or fields, RUM custom events, a Splunk alert to ask for>; how to check it in Splunk after deploy: <search or dashboard>
+
 ## Test plan
 | AC | Test (project / file) | Kind |
 |---|---|---|

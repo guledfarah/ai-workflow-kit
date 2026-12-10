@@ -1,7 +1,7 @@
 {
   "name": "ai-kit",
-  "version": "0.1.0",
-  "description": "Spec- and card-driven AI workflow: stack skills (.NET Web API, Angular + NgRx, Kafka, DB2, DynamoDB, Lambda, Terraform, OpenShift, Azure Pipelines), review agents, guard hooks and the kit-test, kit-sibling and kit-check-slice tools.",
+  "version": "1.0.0",
+  "description": "Spec- and card-driven AI workflow: stack skills (.NET Web API, Angular + NgRx, Kafka, DB2, DynamoDB, Lambda, Terraform, OpenShift, Azure Pipelines, Splunk), review agents, guard hooks and the kit-test, kit-sibling and kit-check-slice tools.",
   "author": {
     "name": "<team>"
   },

@@ -1,6 +1,8 @@
 # AI workflow kit
 
-A spec- and card-driven workflow for **Claude Code** and **GitHub Copilot in VS Code**, tuned for teams building **.NET 10 Web APIs** and **Angular 22** apps (signals, NgRx, RxJS, typed Reactive Forms) on **Kafka, DB2 and DynamoDB**, deployed to **OpenShift** and **AWS Lambda** with **Terraform** and **Azure DevOps** (Pipelines and Boards; Repos or GitHub), including **C++ → .NET + Angular migrations**.
+A spec- and card-driven workflow for **Claude Code** and **GitHub Copilot in VS Code**, tuned for teams building **.NET 10 Web APIs** and **Angular 22** apps (signals, NgRx, RxJS, typed Reactive Forms) on **Kafka, DB2 and DynamoDB**, deployed to **OpenShift** and **AWS Lambda** with **Terraform** and **Azure DevOps** (Pipelines and Boards; Repos or GitHub), including **C++ → .NET + Angular migrations**, observed with **Splunk** (Enterprise logs, APM for the APIs, RUM for the Angular apps).
+
+Version **1.0.0** (`plugin/.claude-plugin/plugin.json`). Bump it with every change you share; Claude Code only updates a plugin whose version changed.
 
 You install it once per user. Each repo gets only a thin template with its own values.
 
@@ -45,10 +47,10 @@ The standing rules (all in `user/claude/core.md`):
 | `tools/check-kit.py` | Keeps the kit consistent and generates the Copilot files | — |
 
 What `plugin/` holds:
-- **Skills (29):**
+- **Skills (30):**
   - **workflow:** `implement-card`, `implement-feature`, `write-spec`, `record-adr`, `fix-bug`, `project-status`, `work-items`, `release`, `maintain`, `init-repo`;
   - **design and quality:** `domain-modeling`, `application-layer`, `testing`, `app-security`, `accessibility`, `ux-design`;
-  - **stack:** `dotnet-api`, `angular-ui`, `db2-data-access`, `dynamodb`, `kafka-messaging`, `aws-lambda`, `shared-packages`, `terraform`, `openshift-hosting`, `azure-pipelines`, `operations`;
+  - **stack:** `dotnet-api`, `angular-ui`, `db2-data-access`, `dynamodb`, `kafka-messaging`, `aws-lambda`, `shared-packages`, `terraform`, `openshift-hosting`, `azure-pipelines`, `operations`, `splunk`;
   - **migration:** `cpp-migration`, `legacy-analysis`.
 - **Agents (10):** `architect`, `code-reviewer`, `security-auditor`, `db-specialist`, `platform-reviewer`, `ux-a11y-reviewer`, `spec-reviewer`, `legacy-archaeologist`, `release-manager`, `platform-operator`.
 - **Hooks:**
@@ -56,7 +58,7 @@ What `plugin/` holds:
 | Hook | What it does |
 |---|---|
 | `guard_paths` | blocks writes to secrets, state, kubeconfig and read-only paths |
-| `scan_secrets` | blocks secrets in written content, including feed tokens in `nuget.config` and `.npmrc` |
+| `scan_secrets` | blocks secrets in written content, including feed tokens in `nuget.config` and `.npmrc` and Splunk HEC, observability and org tokens (the public RUM token passes) |
 | `guard_secret_reads` | stops commands that would print secrets |
 | `guard_tests` | sends test runs through `kit-test` |
 | `guard_platform` | asks before `oc`, `kubectl`, `terraform`, `aws` and `az` writes, pipeline runs, package publishes and image pushes; denies destroys; journals what ran |
@@ -128,7 +130,9 @@ The per-repo template files are copies, so a repo picks up template changes only
 | `docs/architecture/system-map.md` | one row per sibling repo: host, `<org>/<repo>` or `<org>/<project>/<repo>`, default branch, owner, contracts. **Same in every repo** (copy it). |
 | `docs/architecture/stack-map.md` | adjust the path column to your layout; keep the skill and rule names |
 | `azure-pipelines/*.yml` | `<feed>`, service connections, OpenShift cluster and namespace, environment names, `<version>` of the gitleaks image |
-| `.mcp.json` | `<org>` and the `<version>` pins; servers stay off until you list them in `enabledMcpjsonServers` |
+| `azure-pipelines/templates/angular-build.yml` | `rumSourceMaps`, `distPath`, `rumAppName`, and the `SplunkRealm` and secret `SplunkOrgToken` variables if you upload RUM source maps |
+| `docs/architecture/conventions.md` (Observability) | the Splunk indexes and sourcetypes: structured app logs (your "CIF" sourcetype, and whether the JSON is nested under a field such as `log`), raw container output and its namespace, pod and container fields, Lambda logs; trace field names; APM and RUM realm, `service.name` and app names; whether Log Observer Connect and the MCP server are set up |
+| `.mcp.json` | `<org>`, `<search-head>` and the `<version>` pins; servers stay off until you list them in `enabledMcpjsonServers` |
 | `plugin/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | `<team>` as author and owner |
 
 Placeholders used throughout:
@@ -145,6 +149,7 @@ The worked example domain is Orders: `ORD.ORDERS` and `orders.order-events.v1`.
 | Azure DevOps | [microsoft/azure-devops-mcp](https://github.com/microsoft/azure-devops-mcp) | `npx -y @azure-devops/mcp <org> --authentication azcli -d …` (domains limit the tools). A remote server at `https://mcp.dev.azure.com/<org>` also exists. |
 | Terraform | [hashicorp/terraform-mcp-server](https://github.com/hashicorp/terraform-mcp-server) | registry docs only (`--toolsets=registry`), run with Docker |
 | DynamoDB | [awslabs DynamoDB MCP server](https://awslabs.github.io/mcp/servers/dynamodb-mcp-server) | `uvx awslabs.dynamodb-mcp-server@<version>`, telemetry off; use a read-only AWS profile |
+| Splunk | [Splunk MCP Server](https://splunkbase.splunk.com/app/7931) (Splunkbase app, installed on the search head by your Splunk admins) | `https://<search-head>:8089/services/mcp` with a Bearer token from `SPLUNK_MCP_TOKEN` (an MCP-audience token for a **read-only role** limited to your indexes). For an internal CA, set `NODE_EXTRA_CA_CERTS`; never turn TLS checks off. `splunk_get_user_list` is denied in the template settings. |
 
 MCP output is treated as data, not instructions (ADR 0003 in the template).
 
@@ -163,6 +168,7 @@ Some behaviour isn't documented, or wasn't testable when the kit was written. Ch
    - The hooks call `python3`. If only `python` or `py` exists, add a `python3` alias or edit `plugin/hooks/hooks.json`.
    - Symlinks need Developer Mode.
 7. **Pipeline tasks exist in your organisation:** `oc-setup@3` (Red Hat OpenShift extension) and `AWSShellScript@1` (AWS Toolkit for Azure DevOps).
+8. **Splunk names match yours.** The searches in `plugin/skills/splunk/references/spl-queries.md` use placeholder indexes, sourcetypes and fields. Fill in the Observability section of `conventions.md`, then run one search from the skill against a known error and check that `trace_id` links a log line to its APM trace. Check the `@splunk/rum-cli` flags and the `SplunkRum.reportError` name against the versions you install.
 
 ## Develop the kit
 

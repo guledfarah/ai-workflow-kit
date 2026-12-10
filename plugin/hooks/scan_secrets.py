@@ -3,9 +3,10 @@
 
 PreToolUse hook on Write and Edit (Claude Code and Copilot). Exit 2 blocks the call; the matched value is never
 echoed. Catches private keys; GitHub, OpenAI/Anthropic, AWS, Slack, Google and Azure DevOps tokens; OpenShift and
-kubeconfig tokens; .npmrc and nuget.config feed credentials; connection-string passwords; JSON secret values; bearer
-tokens and UPPER_CASE secret assignments. Placeholders such as <secret>, ${ENV_VAR}, $(Var), %VAR%, ***, "" and
-changeme pass.
+kubeconfig tokens; Splunk HEC, observability (X-SF-Token) and splunk-rum CLI tokens; .npmrc and nuget.config feed
+credentials; connection-string passwords; JSON secret values; bearer tokens and UPPER_CASE secret assignments.
+Placeholders such as <secret>, ${ENV_VAR}, $(Var), %VAR%, ***, "" and changeme pass. The Splunk RUM access token
+(`rumAccessToken`) is public by design (it ships in the browser bundle), so it is deliberately not flagged.
 """
 import os
 import re
@@ -46,12 +47,15 @@ RULES = [
     ("OpenShift token", re.compile(r"\bsha256~[A-Za-z0-9_\-]{43}\b"), None),
     ("kubeconfig credential",
      re.compile(r"(?m)^\s*(?:token|id-token|client-key-data|client-certificate-data)\s*:\s*[\"']?([^\s\"']{20,})"), 1),
+    ("Splunk HEC token", re.compile(r"(?i)\bSplunk\s+([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\b"), 1),
+    ("Splunk observability token", re.compile(r"(?i)\bX-SF-TOKEN[\"']?\s*[:=]\s*[\"']?([A-Za-z0-9_\-]{16,})"), 1),
+    ("splunk-rum CLI token", re.compile(r"(?i)splunk-rum\b[^\n]*--token[= ]+[\"']?([^\s\"']+)"), 1),
     ("npm registry credential", re.compile(r"(?i)(?:_authToken|_auth|_password)\s*=\s*[\"']?([^\s\"']+)"), 1),
     ("NuGet feed password",
      re.compile(r"(?i)<add\s+key=\"(?:ClearTextPassword|Password)\"\s+value=\"([^\"]*)\""), 1),
     ("connection-string password", re.compile(r"(?i)(?:^|[;\"'\s(])(?:password|pwd)=[`\\]*[\"']?([^;\"'`\s<>)]*)"), 1),
     ("JSON secret value",
-     re.compile(r"(?i)\"(?:password|clientsecret|client_secret|apikey|api_key|secret|token|accesstoken)\"\s*:\s*\"([^\"]*)\""), 1),
+     re.compile(r"(?i)\"(?:password|clientsecret|client_secret|apikey|api_key|secret|token|accesstoken|hectoken|hec_token)\"\s*:\s*\"([^\"]*)\""), 1),
     ("bearer token", re.compile(r"\bBearer\s+([A-Za-z0-9\-._~+/]{20,}=*)"), 1),
     ("secret assignment",
      re.compile(r"\b[A-Z0-9_]*(?:PASSWORD|SECRET|API_KEY|APIKEY|TOKEN)[A-Z0-9_]*\s*[:=]\s*[\"']?([^\s\"'#,}]+)"), 1),

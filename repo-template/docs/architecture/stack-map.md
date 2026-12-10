@@ -23,4 +23,5 @@ Rules live in `~/.claude/rules/ai-kit/` (or the repo's `.claude/rules/` if `init
 | `tests/**`, `*.spec.ts` | `testing` | `tests` |
 | `docs/**` | — | `docs` |
 | Auth, input handling, PII, secrets, headers | `app-security` | — |
+| Logging, tracing, RUM setup (`Program.cs` logging, `main.ts`, `ErrorHandler`); Splunk searches and incidents | `splunk` | — |
 | UI states, forms, keyboard, contrast | `accessibility`, `ux-design` | `angular` |

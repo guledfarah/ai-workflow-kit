@@ -44,6 +44,7 @@ Given … When … Then …
 - **API contract:** endpoints added or changed in the OpenAPI document; breaking? (versioning plan) · consumers from `system-map.md`.
 - **Shared packages:** package changes needed (a task for the package repo) · version bumps.
 - **PII touched** (classification) · retention · what is logged (no PII).
+- **Observability:** new log events or fields · spans or RUM custom events · a Splunk search, dashboard or alert to ask for (people create them, agents don't).
 - **Infra:** Terraform modules, OpenShift objects, Lambda functions and IAM changes.
 
 ## 7. UX & accessibility

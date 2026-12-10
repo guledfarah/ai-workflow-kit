@@ -6,6 +6,17 @@ parameters:
   - name: e2e
     type: boolean
     default: true
+  # Splunk RUM source maps: the production build must emit hidden source maps
+  # (angular.json: "sourceMap": { "scripts": true, "hidden": true }).
+  - name: rumSourceMaps
+    type: boolean
+    default: false
+  - name: distPath
+    type: string
+    default: dist/<app>/browser
+  - name: rumAppName
+    type: string
+    default: <rum-app-name>
 
 steps:
   - task: NodeTool@0
@@ -45,6 +56,23 @@ steps:
   - script: npx ng build --configuration production
     displayName: Build
     workingDirectory: ${{ parameters.workingDirectory }}
+
+  # Verify the CLI package, flags and realm against the current Splunk RUM docs before enabling.
+  # SplunkOrgToken is a secret pipeline variable (an org access token with the API scope), never the RUM token.
+  - ${{ if parameters.rumSourceMaps }}:
+      - script: |
+          set -euo pipefail
+          npx --yes @splunk/rum-cli sourcemaps inject --path "${{ parameters.distPath }}"
+          npx --yes @splunk/rum-cli sourcemaps upload --path "${{ parameters.distPath }}" \
+            --app-name "${{ parameters.rumAppName }}" --app-version "$(Build.BuildNumber)" \
+            --realm "$SPLUNK_REALM" --token "$SPLUNK_ORG_TOKEN"
+          find "${{ parameters.distPath }}" -name '*.map' -delete
+        displayName: Splunk RUM source maps (inject, upload, strip)
+        condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+        workingDirectory: ${{ parameters.workingDirectory }}
+        env:
+          SPLUNK_REALM: $(SplunkRealm)
+          SPLUNK_ORG_TOKEN: $(SplunkOrgToken)
 
   - ${{ if parameters.e2e }}:
       - script: |

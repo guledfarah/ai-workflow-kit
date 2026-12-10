@@ -16,6 +16,6 @@ Checklist:
 4. **Angular:** standalone + OnPush; signals for local state, NgRx for shared state; no nested subscribes and the right flattening operator; typed reactive forms; no `bypassSecurityTrust*`; i18n strings; all states handled.
 5. **Contracts and reuse:** additive API and message changes; shared packages used instead of copied code.
 6. **Simplicity:** no dead code, speculative abstractions or unrelated changes; every changed line traces to the request.
-7. **Errors and logging:** no PII or secrets in logs; ProblemDetails/Result mapping; meaningful messages.
+7. **Errors and logging:** no PII or secrets in logs, span attributes or RUM attributes; message templates, not interpolation; the standard fields (`trace_id` and the rest) come from the shared setup; CORS exposes `Server-Timing` when the API serves a cross-origin Angular app; ProblemDetails/Result mapping; meaningful messages.
 
 Output: findings ranked most severe first: `| # | Severity | file:line | Finding | Fix |`, then "Approve" or "Request changes". **High and medium only, 8 at most, no lows.** High = wrong result, data loss, privacy or a failing AC; medium = a real defect or a missing AC test. Report the findings and the verdict only; don't recap what you checked.

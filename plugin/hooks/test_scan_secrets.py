@@ -38,6 +38,10 @@ FAKES = {
     "JSON secret": '{"client' + 'Secret": "' + fill(24) + '"}',
     "bearer": "Authorization: Bear" + "er " + fill(40),
     "env assignment": "API" + "_TOKEN=" + fill(24),
+    "Splunk HEC token": "Authorization: Splu" + "nk " + "-".join(fill(n, "0123456789abcdef") for n in (8, 4, 4, 4, 12)),
+    "Splunk observability token": "X-SF-" + "Token: " + fill(22),
+    "splunk-rum CLI token": "splunk-rum sourcemaps upload --app-name web --tok" + "en " + fill(22),
+    "HEC token in JSON": '{"hec' + 'Token": "' + fill(24) + '"}',
 }
 
 PLACEHOLDERS = [
@@ -56,6 +60,10 @@ PLACEHOLDERS = [
     '<add key="ClearText' + 'Password" value="%FEED_PAT%" />',
     "aws_secret_" + "access_key = <secret>",
     "token" + ": <redacted>",
+    "splunk-rum sourcemaps upload --tok" + "en $(SPLUNK_ORG_TOKEN)",
+    'splunk-rum sourcemaps upload --tok' + 'en "$SPLUNK_ORG_TOKEN"',
+    "X-SF-" + "Token: ${SPLUNK_ACCESS_TOKEN}",
+    "Authorization: Splu" + "nk <hec-token>",
 ]
 
 
@@ -71,7 +79,8 @@ class Find(unittest.TestCase):
     def test_ordinary_code_passes(self):
         for text in ("var token = await tokenService.GetAsync(ct);", "const password = form.value.password;",
                      "if (options.ApiKey is null) throw new InvalidOperationException();",
-                     "readonly token = input.required<string>();", "PASSWORD_MIN_LENGTH = 12"):
+                     "readonly token = input.required<string>();", "PASSWORD_MIN_LENGTH = 12",
+                     "rumAccessToken: environment.rum.token,", "SplunkRum.init({ realm: 'us1' });"):
             self.assertIsNone(ss.find(text), text)
 
     def test_reports_the_line_number(self):

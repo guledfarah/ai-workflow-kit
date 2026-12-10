@@ -27,7 +27,7 @@ Every step that changes something outside this repo needs the user's explicit go
 ## 4. Post-deploy checks (read-only)
 - `oc rollout status deploy/<name> -n <ns>` and `oc get pods -n <ns>`: all ready, no restarts climbing.
 - Health endpoint returns healthy; key routes return 200; the Angular app loads and calls the API.
-- Logs for the last 15 minutes (`operations`): no new error types. Lambda: CloudWatch errors and throttles at baseline.
+- Splunk for the last 15 minutes (`/ai-kit:splunk`): no new error templates for the new `version` in the structured logs, no crash loop in the raw index, and APM error rate, APM latency and RUM errors for the new version at baseline. Lambda: CloudWatch errors and throttles at baseline.
 - Report the results in a table (`references/release-checklist.md`).
 
 ## 5. Rollback decision

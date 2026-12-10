@@ -41,6 +41,7 @@ Details, file layout and effect patterns: `references/ngrx-patterns.md`.
 - `provideHttpClient(withInterceptors([...]))`: auth token (from the OIDC library), correlation ID header, error mapping (401 → sign-in, 403 → no-permission state, 5xx → error state with the `traceId`).
 - API clients generated from the API's OpenAPI document (`dotnet-api`) or typed services; DTO types never hand-duplicated across apps (shared package if several apps need them).
 - Guards (`CanActivateFn`) and resolvers are UX only; the API authorises.
+- Monitoring: Splunk RUM is initialised in `main.ts` with a global `ErrorHandler` and attribute scrubbing (`/ai-kit:splunk`, `references/rum-angular.md`). The `fetch`/`xhr` instrumentation already records HTTP errors, so the error interceptor doesn't report them again.
 - Lazy-load feature routes (`loadChildren` / `loadComponent`) and provide the feature store on the route (`provideState(ordersFeature)`).
 
 ## Styling and text

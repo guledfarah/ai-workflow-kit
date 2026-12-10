@@ -7,7 +7,7 @@ description: Use and maintain the team's shared NuGet and npm packages. In app r
 Package repos and their feeds are listed in `docs/architecture/system-map.md` (Kind `nuget-lib` / `npm-lib`, the package ID, the feed).
 
 ## In an app repo
-1. **Look before writing common code** (HTTP clients, auth helpers, logging setup, ProblemDetails mapping, UI components, form controls, interceptors, pipes):
+1. **Look before writing common code** (HTTP clients, auth helpers, logging and tracing setup (Serilog enrichers, OpenTelemetry for Splunk APM), Splunk RUM setup and error handler, ProblemDetails mapping, UI components, form controls, interceptors, pipes):
    - the restored packages' XML docs (`~/.nuget/packages/<id>/<ver>/lib/**.xml`) or `.d.ts` files in `node_modules/<scope>/<pkg>/`;
    - `system-map.md`, then the package repo's README and public API through `kit-sibling read <repo> <path>`.
 2. **Use what exists.** If it almost fits, don't copy and tweak it: write up the change for the package repo as a per-repo task (`implement-card`) and use the current version meanwhile.

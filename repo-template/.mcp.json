@@ -20,6 +20,13 @@
         "FASTMCP_LOG_LEVEL": "ERROR",
         "MCP_TELEMETRY_ENABLED": "false"
       }
+    },
+    "splunk": {
+      "type": "http",
+      "url": "https://<search-head>:8089/services/mcp",
+      "headers": {
+        "Authorization": "Bearer ${SPLUNK_MCP_TOKEN}"
+      }
     }
   }
 }

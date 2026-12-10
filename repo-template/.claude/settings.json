@@ -92,7 +92,8 @@
       "Bash(docker container inspect:*)",
       "Bash(docker compose config:*)",
       "mcp__azure-devops__*delete*",
-      "mcp__dynamodb__*delete*"
+      "mcp__dynamodb__*delete*",
+      "mcp__splunk__splunk_get_user_list"
     ]
   },
   "effortLevel": "medium",
