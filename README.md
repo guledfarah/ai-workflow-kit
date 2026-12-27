@@ -1,7 +1,25 @@
 # AI workflow kit
 
-A spec- and card-driven workflow for **Claude Code** and **GitHub Copilot in VS Code**, tuned for teams building **.NET 10 Web APIs** and **Angular 22** apps (signals, NgRx, RxJS, typed Reactive Forms) on **Kafka, DB2 and DynamoDB**, deployed to **OpenShift** and **AWS Lambda** with **Terraform** and **Azure DevOps** (Pipelines and Boards; Repos or GitHub), including **C++ → .NET + Angular migrations**, observed with **Splunk** (Enterprise logs, APM for the APIs, RUM for the Angular apps).
+**An enterprise AI engineering operating system for specification-driven, governed, and measurable software delivery.**
 
+AI Workflow Kit provides a reusable engineering framework for teams adopting AI-assisted software development across complex enterprise environments.
+
+It connects AI coding agents, engineering skills, repository context, specialized reviewers, automated quality controls, and human approval workflows into a consistent software delivery lifecycle.
+
+### Core capabilities
+
+- **Specification-driven development:** Transform business requirements into structured, approved implementation plans.
+- **Agentic engineering:** Coordinate specialized agents across architecture, implementation, testing, security, and code review.
+- **Enterprise context engineering:** Provide repository-aware architecture, technology-specific guidance, and cross-repository intelligence.
+- **AI governance:** Enforce guardrails around sensitive files, secrets, infrastructure changes, and deployment operations.
+- **Quality assurance:** Connect acceptance criteria to automated tests and engineering verification.
+- **Developer productivity:** Reduce repetitive engineering work while maintaining human oversight and accountability.
+
+### Vision
+
+Move enterprise software engineering from isolated AI coding assistance toward governed, measurable, AI-native software delivery.
+
+## Version
 Version **1.0.0** (`plugin/.claude-plugin/plugin.json`). Bump it with every change you share; Claude Code only updates a plugin whose version changed.
 
 You install it once per user. Each repo gets only a thin template with its own values.
